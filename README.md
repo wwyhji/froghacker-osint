@@ -12,6 +12,7 @@
 | **身份画像** `identity_profile` | ip → bgpview(ASN/ORG) + ip-api(geo)；domain/email → WHOIS |
 | **缓存 + 贴限** | 内存 TTL 缓存（`synonym_key` 同义撞击去重）+ per-source token bucket 限流，跨调用共享额度 |
 | **六阶段 agent** `run_agent` | Route → Collect → Graph → Rank → Verify → Report |
+| **外网开关 + 审计** `net_gate` | 默认关闭外网查询；显式 `FROGHACKER_OSINT_NET=1` 才出网，每次允许/拒绝都记 JSONL 审计（只记 host） |
 
 ## 安装
 
@@ -54,6 +55,19 @@ github_api, blockchain, chainabuse, reddit, phone, bgpview, macvendor
 **付费（需 API key）**：hibp, hunter, shodan, abuseipdb, securitytrails, censys, vt,
 greynoise, leakix, dehashed, intelx, etherscan —— key 通过环境变量注入（如 `SHODAN_API_KEY`）。
 
+## 🎯 外网开关 + 审计（默认关）
+
+OSINT 查询默认**不允许出网**：未设 `FROGHACKER_OSINT_NET=1` 时，统一 HTTP 层与
+`run_osint` 入口的请求会被拒绝并记入审计日志（JSONL）。开启前建议同时设
+`FROGHACKER_OSINT_AUTHZ=<授权单号>` 让每条记录可追溯。
+
+```bash
+export FROGHACKER_OSINT_NET=1
+export FROGHACKER_OSINT_AUTHZ=AUTH-2026-001
+```
+
+详见 [docs/osint-audit-design.md](docs/osint-audit-design.md)。
+
 ## 礼貌采集（可选）
 
 `StealthSession` 提供 drop-in `requests.Session` 的**礼貌采集层（非对抗）**：
@@ -72,6 +86,14 @@ if ChallengeDetector.is_blocked(resp):
 ```
 
 对抗部分（代理池轮换规避封禁、浏览器指纹伪装）未开源，保留在主仓库，详见 [MANIFEST.md](MANIFEST.md)。
+
+## 其他增强
+
+- **域名情报增强** `domain_intel`：TLS 证书 SAN（被动发现关联域名）、IP 地理定位
+  （ip-api.com，ASN/运营商/机构）、HTTP 响应头指纹（Server/框架特征）
+- **人物搜索** `person_search`：Maigret / Sherlock 可选后端，未安装时自动降级内置 `username_search`
+- **搜索元引擎** `metasearch`：Bing + 百度（中文查询）
+- **本地 CLI 工具联动** `gatherer`：gitleaks / trufflehog 等本地工具存在时自动调用
 
 ## 架构
 

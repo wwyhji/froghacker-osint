@@ -1,7 +1,7 @@
 """http_client.py — OSINT HTTP 客户端层。
 
-thread-local requests.Session (并发安全), 对外只暴露安全 API:
-缺 key 返回 None、遇错返回 None 不抛异常。
+复用 stealth_session.StealthSession 做礼貌采集 (UA 轮换/429 退避/检测不绕过)。
+对外只暴露安全 API: 缺 key 返回 None、遇错返回 None 不抛异常。
 """
 
 from __future__ import annotations
@@ -12,16 +12,14 @@ import time
 from pathlib import Path
 from typing import Optional
 
-import requests
+from .stealth_session import StealthSession
 
-# 线程本地 session (并发下共享进程级单例不安全)
+# 线程本地 session (并发下共享进程级单例 StealthSession 不安全)
 _local = threading.local()
 
-# .env 路径 (当前工作目录)
+# 项目根 .env 路径 (tools/osint/http_client.py -> 项目根)
 _ENV_PATH = Path.cwd() / ".env"
 _dotenv_loaded = False
-
-_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
 
 def load_dotenv(force: bool = False) -> None:
@@ -49,12 +47,20 @@ def load_dotenv(force: bool = False) -> None:
         pass
 
 
-def get_session() -> requests.Session:
-    """线程本地 requests.Session (并发下每个线程独立 session, 避免状态竞争)。"""
+def get_session() -> StealthSession:
+    """线程本地 StealthSession (WAF 不抛异常, 原响应返回)。
+
+    并发采集时每个线程独立 session, 避免共享单例的状态竞争。
+    """
     s = getattr(_local, "session", None)
     if s is None:
-        s = requests.Session()
-        s.headers.update({"User-Agent": _UA})
+        s = StealthSession(
+            profile="chrome_win",
+            min_delay=0.3,
+            max_delay=1.0,
+            max_retries=2,
+            raise_on_challenge=False,
+        )
         _local.session = s
     return s
 
@@ -80,6 +86,9 @@ def safe_get_json(
     auth: Optional[tuple] = None,
 ) -> Optional[object]:
     """GET JSON, 任何异常/非 200 返回 None (不抛)。key_name 存在时经 key_header 头携带。"""
+    from . import net_gate
+    if not net_gate.gate("http_client:safe_get_json", url):
+        return None
     s = session or get_session()
     hdrs = dict(headers or {})
     if key_name:
@@ -108,6 +117,9 @@ def safe_post_json(
     key_header: str = "",
 ) -> Optional[object]:
     """POST JSON, 任何异常/非 200 返回 None (不抛)。key_name 存在时经 key_header 头携带。"""
+    from . import net_gate
+    if not net_gate.gate("http_client:safe_post_json", url):
+        return None
     s = session or get_session()
     hdrs = dict(headers or {})
     if key_name:
@@ -134,6 +146,9 @@ def safe_get_text(
     params: Optional[dict] = None,
 ) -> Optional[str]:
     """GET 纯文本, 任何异常/非 200 返回 None (不抛)。"""
+    from . import net_gate
+    if not net_gate.gate("http_client:safe_get_text", url):
+        return None
     s = session or get_session()
     try:
         resp = s.get(url, params=params, headers=headers or None, timeout=timeout)

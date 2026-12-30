@@ -4,7 +4,8 @@
 多个引擎，解析各自结果，按 URL 去重后合并返回。
 
 支持的引擎 (自动探测可用性):
-  - bing          (HTML 解析, 国内可达)
+  - bing          (HTML 解析, 英文查询优先)
+  - baidu         (HTML 解析, 中文分词优于 bing; 有反爬, 高频触发验证码)
   - searx         (自建实例 JSON API, 通过 SEARX_URL 环境变量配置)
 
 用法:
@@ -24,7 +25,7 @@ from typing import List, Optional
 import requests
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-_DEFAULT_ENGINES = ["bing"]
+_DEFAULT_ENGINES = ["bing", "baidu"]
 
 
 @dataclass
@@ -98,8 +99,41 @@ def _search_searx(query: str, max_results: int, timeout: int) -> List[SearchResu
     return results
 
 
+def _search_baidu(query: str, max_results: int, timeout: int) -> List[SearchResult]:
+    """百度网页搜索 — 中文分词优于 Bing, 适合中文昵称/关键词查询。
+
+    百度有反爬: 高频请求会触发安全验证码页 (返回空壳 HTML, <5KB), 此时返回空。
+    """
+    headers = {"User-Agent": _UA, "Accept-Language": "zh-CN,zh;q=0.9"}
+    try:
+        resp = requests.get("https://www.baidu.com/s",
+                            params={"wd": query, "rn": max_results},
+                            headers=headers, timeout=timeout)
+        if resp.status_code != 200:
+            return []
+        html = resp.text
+    except Exception:
+        return []
+
+    # 反爬/验证码页: 正常结果页 >50KB, 反爬空壳页 <5KB
+    if "安全验证" in html or len(html) < 5000:
+        return []
+
+    results: List[SearchResult] = []
+    # 百度结果标题在 <h3> 里, 链接为跳转链接 (baidu.com/link?url=...)
+    for m in re.finditer(r'<h3[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.S):
+        link, title = m.group(1), _strip_tags(m.group(2))
+        if not title:
+            continue
+        results.append(SearchResult(title=title, url=link, engine="baidu", snippet=""))
+        if len(results) >= max_results:
+            break
+    return results
+
+
 _ENGINE_FUNCS = {
     "bing": _search_bing,
+    "baidu": _search_baidu,
     "searx": _search_searx,
 }
 

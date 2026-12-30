@@ -4,19 +4,22 @@
 
 ## 开源内容
 
+- **出网闸门** `net_gate.py`：OSINT 外网开关（默认关，`FROGHACKER_OSINT_NET=1` 才放行）+ JSONL 审计（只记 host；设计见 `docs/osint-audit-design.md`）
 - **数据模型** `artifacts.py`：`OsintArtifact` / `OsintGraph` / `ENTITY_TYPES` / `normalize` / `synonym_key`（同义撞击）
-- **基础设施**：`cache.py`（TTL 缓存）、`rate_limiter.py`（per-source token bucket 贴限）、`reporter.py`（进度/格式化）、`http_client.py`（thread-local requests.Session）
+- **基础设施**：`cache.py`（TTL 缓存）、`rate_limiter.py`（per-source token bucket 贴限）、`reporter.py`（进度/格式化）、`http_client.py`（thread-local StealthSession + net_gate 闸门）
 - **礼貌采集层**：`stealth_session.py`（StealthSession：UA 轮换 + 429/503 退避 + Retry-After + 检测不绕过）、`header_spoofer.py`（HeaderSpoofer 浏览器头轮换）、`challenge_detector.py`（ChallengeDetector WAF/CAPTCHA 检测）
 - **图引擎**：`graph_engine.py`（detect_type / extract_entities / expand BFS 多跳）、`graph_viz.py`（自包含 HTML 渲染）
 - **27 源适配器** `sources/`：crtsh / wayback / dns / whois / emailrep / hackertarget / urlscan / otx / github_api / blockchain / chainabuse / reddit / phone(简化) / bgpview / macvendor + 12 付费源（需 key）
-- **能力模块**：email_lookup / username_search / domain_intel / social_lookup / breach_check / company_lookup / metasearch / person_search / crypto_search / verify / report / live / viz / gatherer
-- **编排**：runner / osint_agent（confidence 排序）/ identity（网络·地理·域名画像）
+- **能力模块**：email_lookup / username_search / domain_intel（含 TLS 证书 SAN / IP 地理 / HTTP 指纹）/ social_lookup / breach_check / company_lookup / metasearch（Bing + 百度）/ person_search（Maigret / Sherlock）/ crypto_search / verify / report / live / viz / gatherer（本地 CLI 联动）
+- **编排**：runner（net_gate 闸门 + pipeline_status）/ osint_agent（confidence 排序）/ identity（网络·地理·域名画像）
 
 ## 剥离项
 
 | 剥离项 | 原因 |
 |--------|------|
-| `cli.py` | CLIRegistry 平台耦合 |
+| `cli.py` | CLIRegistry 平台耦合（其 net_gate 拦截逻辑见 net_gate 测试） |
+| `runner._persist_osint_iocs` | IOC 持久化到 `knowledge/iocs/`（平台 ioc_harvester 依赖） |
+| `osint_agent._ingest_alpha` / `osint_agent._embed` | AlphaLoop 摄入 / 语义排序（平台 + 数学引擎） |
 | `phone_search.py` | 电信画像（phoneinfoga + 号段库，攻击侧） |
 | `geolocation.py` | 视觉取证后端（vision.image_forensics + core.backends） |
 | `sources/phone.py` 的 cn_mobile 分支 | telecom_fraud 号段库（攻击侧），仅保留国际区号→国家映射 |

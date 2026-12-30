@@ -347,7 +347,7 @@ def test_reddit_parses_canned(monkeypatch):
 
 def test_username_platforms_expanded():
     from osint.username_search import PLATFORMS
-    assert len(PLATFORMS) >= 35  # 原 29 + 6 补充 (含中文平台)
+    assert len(PLATFORMS) >= 33  # Bilibili/知乎 URL 探针已移除(需 UID/token 必然误报)，中文昵称改走 metasearch 百度
 
 
 # ── key 管理 (统一入口) ───────────────────────────────────────

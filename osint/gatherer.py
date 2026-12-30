@@ -19,9 +19,81 @@ Usage:
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
+import subprocess
+import sys
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+
+
+def _which_cli(name: str) -> Optional[str]:
+    """Resolve a CLI, also looking in the pipx app directory."""
+    pipx = os.path.join(os.environ.get("USERPROFILE", ""), ".local", "bin",
+                        name + ".exe")
+    if os.path.exists(pipx):
+        return pipx
+    return shutil.which(name)
+
+
+def _run_cli(cmd: List[str], timeout: int = 60) -> Optional[str]:
+    """Run a local CLI and return stdout; None when the binary is missing.
+
+    Callers keep returning the plain command template when this is None, so
+    nothing breaks on machines without the tool installed.
+    """
+    exe = _which_cli(cmd[0])
+    if not exe:
+        return None
+    cmd = [exe] + list(cmd[1:])
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout,
+            creationflags=0x08000000 if sys.platform == "win32" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() or None
+
+
+def _run_secret_scan(target: str) -> Optional[str]:
+    """Scan a local git repository for secrets with gitleaks or trufflehog."""
+    path = target[len("file://"):] if target.startswith("file://") else target
+    if not os.path.isdir(path):
+        return None
+
+    gitleaks = _which_cli("gitleaks")
+    if gitleaks:
+        try:
+            result = subprocess.run(
+                [gitleaks, "detect", "--source", path, "--no-banner",
+                 "--report-format", "json", "--report-path", "-"],
+                capture_output=True, text=True, timeout=120,
+                creationflags=0x08000000 if sys.platform == "win32" else 0,
+            )
+            if result.stdout.strip():
+                return result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    trufflehog = _which_cli("trufflehog")
+    if trufflehog:
+        repo_path = os.path.abspath(path).replace(os.sep, "/")
+        if not repo_path.startswith("/"):
+            repo_path = "/" + repo_path
+        repo_uri = "file://" + repo_path
+        try:
+            result = subprocess.run(
+                [trufflehog, "git", repo_uri, "--json", "--no-update"],
+                capture_output=True, text=True, timeout=180,
+                creationflags=0x08000000 if sys.platform == "win32" else 0,
+            )
+            if result.stdout.strip():
+                return result.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return None
 
 
 @dataclass
@@ -147,7 +219,16 @@ class OSINTGatherer:
 
     @staticmethod
     def search_theharvester(domain: str) -> str:
-        return f"theHarvester -d {domain} -b google,linkedin,bing,github,shodan"
+        cmd = ["theHarvester", "-d", domain,
+               "-b", "duckduckgo,github"]
+        out = _run_cli(cmd, timeout=120)
+        return out or f"theHarvester -d {domain} -b google,linkedin,bing,github,shodan"
+
+    @staticmethod
+    def search_amass(domain: str) -> str:
+        cmd = ["amass", "enum", "-passive", "-d", domain, "-timeout", "2"]
+        out = _run_cli(cmd, timeout=150)
+        return out or f"amass enum -passive -d {domain}"
 
     @staticmethod
     def search_sherlock(username: str) -> str:
@@ -155,7 +236,8 @@ class OSINTGatherer:
 
     @staticmethod
     def search_holehe(email: str) -> str:
-        return f"holehe {email}"
+        out = _run_cli(["holehe", email], timeout=120)
+        return out or f"holehe {email}"
 
     @staticmethod
     def search_phoneinfoga(phone: str) -> str:
@@ -163,7 +245,8 @@ class OSINTGatherer:
 
     @staticmethod
     def search_trufflehog(target: str) -> str:
-        return f"trufflehog github --repo={urllib.parse.quote(target)}"
+        out = _run_secret_scan(target)
+        return out or f"trufflehog github --repo={urllib.parse.quote(target)}"
 
     # ── 丁爸情报分析师工具箱 (OSINT 资源导航) ─────────────────────────
 
@@ -315,6 +398,7 @@ class OSINTGatherer:
                 "Shodan": self.search_shodan(f"hostname:{query}"),
                 "Censys": self.search_censys(query),
                 "theHarvester": self.search_theharvester(query),
+                "amass": self.search_amass(query),
             },
             "email": {
                 "HIBP": self.search_haveibeenpwned(query),

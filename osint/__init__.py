@@ -39,6 +39,21 @@ _SYMBOL_MAP = {
     "breach_check": ("osint.breach_check", "breach_check"),
     "BreachCheckResult": ("osint.breach_check", "BreachCheckResult"),
     "BreachInfo": ("osint.breach_check", "BreachInfo"),
+    # -- company_lookup --
+    "search_company": ("osint.company_lookup", "search_company"),
+    "company_profile": ("osint.company_lookup", "company_profile"),
+    "CompanyResult": ("osint.company_lookup", "CompanyResult"),
+    # -- metasearch --
+    "metasearch": ("osint.metasearch", "metasearch"),
+    "SearchResult": ("osint.metasearch", "SearchResult"),
+    # -- person_search --
+    "person_search": ("osint.person_search", "person_search"),
+    # -- crypto_search --
+    "crypto_search": ("osint.crypto_search", "crypto_search"),
+    # -- gatherer --
+    "OSINTGatherer": ("osint.gatherer", "OSINTGatherer"),
+    "OSINTReport": ("osint.gatherer", "OSINTReport"),
+    "OSINTResult": ("osint.gatherer", "OSINTResult"),
     # -- runner --
     "run_osint": ("osint.runner", "run_osint"),
     "OsintResult": ("osint.runner", "OsintResult"),
@@ -89,6 +104,10 @@ __all__ = [
     "domain_intel", "DomainIntelResult", "WhoisInfo",
     "social_lookup", "SocialIntelResult", "GitHubUser",
     "breach_check", "BreachCheckResult", "BreachInfo",
+    "search_company", "company_profile", "CompanyResult",
+    "metasearch", "SearchResult",
+    "person_search", "crypto_search",
+    "OSINTGatherer", "OSINTReport", "OSINTResult",
     "run_osint", "OsintResult",
     "generate_report",
     "OsintArtifact", "OsintGraph", "normalize", "synonym_key",

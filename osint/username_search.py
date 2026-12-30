@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -51,8 +52,8 @@ PLATFORMS: list[PlatformConfig] = [
     ("Snapchat",      "https://www.snapchat.com/add/{username}",      200, "Sorry! We couldn't find that user"),
     ("VK",            "https://vk.com/{username}",                    200, "Page not found"),
     ("Tumblr",        "https://{username}.tumblr.com",                200, "There's nothing here"),
-    ("Bilibili",      "https://space.bilibili.com/{username}",        200, "页面不存在"),
-    ("知乎",          "https://www.zhihu.com/people/{username}",      200, "404"),
+    # 注: Bilibili/知乎的用户 URL 需要 UID/url_token, 不是用户名, URL 探针必然误报。
+    # 中文昵称请走站内搜索或搜索引擎 (osint.metasearch 已接入百度)。
     ("DeviantArt",    "https://www.deviantart.com/{username}",        200, "Page not found"),
     ("SoundCloud",    "https://soundcloud.com/{username}",            200, "Sorry"),
     ("Roblox",        "https://www.roblox.com/user.aspx?username={username}", 200, "Page cannot be found"),
@@ -206,6 +207,8 @@ def username_search(
 
     total = len(active)
     print(f"  [用户名] 跨 {total} 个平台搜索: {username}")
+    if re.search(r'[一-鿿]', username):
+        print(f"  [提示] 中文昵称: 内置平台均为英文平台; Bilibili/知乎需站内搜索(URL 需 UID/token), 建议用 metasearch 百度引擎")
     print(f"  {'='*50}")
 
     for i, config in enumerate(active, 1):

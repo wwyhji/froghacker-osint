@@ -170,6 +170,59 @@ class WaybackEntry:
 
 
 @dataclass
+class SSLCertInfo:
+    """TLS 证书信息 — SAN 字段被动泄露关联域名（替代 crt.sh 国内不可达）。"""
+    subject: str = ""
+    issuer: str = ""
+    not_before: str = ""
+    not_after: str = ""
+    sans: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "subject": self.subject,
+            "issuer": self.issuer,
+            "not_before": self.not_before,
+            "not_after": self.not_after,
+            "sans": self.sans[:30],
+        }
+
+
+@dataclass
+class IPGeoInfo:
+    """IP 地理定位 — 归属/运营商/ASN（补 WHOIS 的"技术→机构"定位）。"""
+    ip: str = ""
+    country: str = ""
+    region: str = ""
+    city: str = ""
+    isp: str = ""
+    org: str = ""
+    asn: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "ip": self.ip,
+            "country": self.country,
+            "region": self.region,
+            "city": self.city,
+            "isp": self.isp,
+            "org": self.org,
+            "asn": self.asn,
+        }
+
+
+@dataclass
+class HTTPFingerprint:
+    """HTTP 响应头指纹 — Server/框架特征。"""
+    status_code: int = 0
+    server: str = ""
+    headers: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {"status_code": self.status_code, "server": self.server, "headers": self.headers}
+
+
+@dataclass
 class DomainIntelResult:
     """聚合的域名情报结果。"""
     domain: str = ""
@@ -177,6 +230,9 @@ class DomainIntelResult:
     dns_records: list[DNSRecord] = field(default_factory=list)
     certificates: list[CertEntry] = field(default_factory=list)
     wayback_snapshots: list[WaybackEntry] = field(default_factory=list)
+    ssl_cert: Optional[SSLCertInfo] = None
+    ip_geo: list[IPGeoInfo] = field(default_factory=list)
+    http_fingerprint: Optional[HTTPFingerprint] = None
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -190,6 +246,12 @@ class DomainIntelResult:
             d["whois"] = self.whois.to_dict()
         if self.wayback_snapshots:
             d["wayback_snapshots"] = [w.to_dict() for w in self.wayback_snapshots[:10]]
+        if self.ssl_cert:
+            d["ssl_cert"] = self.ssl_cert.to_dict()
+        if self.ip_geo:
+            d["ip_geo"] = [g.to_dict() for g in self.ip_geo]
+        if self.http_fingerprint:
+            d["http_fingerprint"] = self.http_fingerprint.to_dict()
         return d
 
 
@@ -336,6 +398,80 @@ def _query_wayback(domain: str, max_results: int = 10) -> list[WaybackEntry]:
         return []
 
 
+def _query_ssl_cert(domain: str) -> Optional[SSLCertInfo]:
+    """抓 TLS 证书 SAN — 被动发现关联域名（替代 crt.sh，国内可达）。"""
+    import ssl
+
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((domain, 443), timeout=8) as sock:
+            with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
+                der = ssock.getpeercert(binary_form=True)
+                if not der:
+                    return None
+                from cryptography import x509
+                from cryptography.hazmat.backends import default_backend
+
+                cert = x509.load_der_x509_certificate(der, default_backend())
+                san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+                sans = san_ext.value.get_values_for_type(x509.DNSName)
+                return SSLCertInfo(
+                    subject=cert.subject.rfc4514_string(),
+                    issuer=cert.issuer.rfc4514_string(),
+                    not_before=str(cert.not_valid_before_utc),
+                    not_after=str(cert.not_valid_after_utc),
+                    sans=sans,
+                )
+    except Exception:
+        return None
+
+
+def _query_ip_geo(ip: str) -> Optional[IPGeoInfo]:
+    """ip-api.com 免费地理定位（无 key，HTTP 免费层）。"""
+    try:
+        resp = requests.get(
+            f"http://ip-api.com/json/{ip}?lang=en",
+            headers=_REQUEST_HEADERS,
+            timeout=8,
+        )
+        if resp.status_code != 200:
+            return None
+        d = resp.json()
+        if d.get("status") != "success":
+            return None
+        return IPGeoInfo(
+            ip=d.get("query", ip),
+            country=d.get("country", ""),
+            region=d.get("regionName", ""),
+            city=d.get("city", ""),
+            isp=d.get("isp", ""),
+            org=d.get("org", ""),
+            asn=d.get("as", ""),
+        )
+    except (requests.RequestException, json.JSONDecodeError):
+        return None
+
+
+def _query_http_head(domain: str) -> Optional[HTTPFingerprint]:
+    """HTTP 响应头指纹（Server 头 / 框架特征）。"""
+    try:
+        resp = requests.head(
+            f"http://{domain}/",
+            headers=_REQUEST_HEADERS,
+            timeout=10,
+            allow_redirects=True,
+        )
+        return HTTPFingerprint(
+            status_code=resp.status_code,
+            server=resp.headers.get("Server", ""),
+            headers=dict(resp.headers),
+        )
+    except requests.RequestException:
+        return None
+
+
 # ── Public API ──────────────────────────────────────────────────
 
 
@@ -345,6 +481,9 @@ def domain_intel(
     check_dns: bool = True,
     check_certificates: bool = True,
     check_wayback: bool = True,
+    check_ssl_cert: bool = True,
+    check_ip_geo: bool = True,
+    check_http: bool = True,
     max_wayback: int = 10,
 ) -> DomainIntelResult:
     """对域名执行全方位情报收集。
@@ -384,11 +523,37 @@ def domain_intel(
         for t, c in sorted(by_type.items()):
             print(f"      {t}: {c} 条")
 
+    # 2.5 IP 地理定位（基于 DNS A 记录）
+    if check_ip_geo:
+        ipv4s = [r.value for r in result.dns_records if r.type == "A"]
+        for ip in ipv4s[:3]:
+            print(f"  [IP地理] 定位 {ip}...")
+            geo = _query_ip_geo(ip)
+            if geo:
+                result.ip_geo.append(geo)
+                print(f"    {geo.country} {geo.region} {geo.city} · {geo.org or geo.isp} · {geo.asn}")
+
     # 3. 证书透明度
     if check_certificates:
         print(f"  [crt.sh] 查询证书透明度...")
         result.certificates = _query_crtsh(domain)
         print(f"    发现 {len(result.certificates)} 张证书")
+
+    # 3.5 TLS 证书 SAN（替代 crt.sh 关联域名，国内可达）
+    if check_ssl_cert:
+        print(f"  [SSL证书] 抓取证书 SAN...")
+        result.ssl_cert = _query_ssl_cert(domain)
+        if result.ssl_cert and result.ssl_cert.sans:
+            print(f"    SAN 关联域名: {len(result.ssl_cert.sans)} 个 → {', '.join(result.ssl_cert.sans[:8])}")
+        else:
+            print(f"    (无证书或 443 未开放)")
+
+    # 3.6 HTTP 响应头指纹
+    if check_http:
+        print(f"  [HTTP指纹] 抓取响应头...")
+        result.http_fingerprint = _query_http_head(domain)
+        if result.http_fingerprint:
+            print(f"    {result.http_fingerprint.status_code} · server={result.http_fingerprint.server or '(无)'}")
 
     # 4. Wayback Machine
     if check_wayback:

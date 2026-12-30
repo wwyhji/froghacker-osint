@@ -40,6 +40,7 @@ class OsintResult:
     deep: Optional[dict] = None
     errors: list[str] = field(default_factory=list)
     search_time: float = 0.0
+    pipeline_status: str = "completed"
 
     def to_dict(self) -> dict:
         d: dict = {
@@ -92,6 +93,13 @@ def run_osint(
 
     Returns OsintResult.
     """
+    from . import net_gate
+    if not net_gate.gate("run_osint", target):
+        return OsintResult(
+            target=target, target_type="", pipeline_status="blocked",
+            errors=["外网已关闭：设置 FROGHACKER_OSINT_NET=1 后才允许 OSINT 出网（拒绝已记审计）"],
+        )
+
     start = time.time()
 
     if target_type == "auto":
@@ -181,4 +189,5 @@ def run_osint(
             print(f"    - {e}")
     print(f"{'='*60}")
 
+    result.pipeline_status = "failed" if result.errors else "completed"
     return result
